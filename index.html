@@ -1751,6 +1751,7 @@
     <div class="srow" data-sub="setDisplay"><span>表示</span><span class="arrow">›</span></div>
     <div class="srow" data-sub="setPrivacy"><span>プライバシー</span><span class="arrow">›</span></div>
     <div class="srow" data-sub="setHelp"><span>ヘルプ・お問い合わせ</span><span class="arrow">›</span></div>
+    <div class="srow" id="annRow" data-sub="annAdmin" style="display:none"><span>お知らせを送る（管理者）</span><span class="arrow">›</span></div>
     <div class="srow logout" id="logoutRow"><span>ログアウト</span></div>
   </div>
 </section>
@@ -1967,6 +1968,20 @@
     <div class="notif-title" style="flex:1">アップデートのお知らせ</div>
   </div>
   <div style="flex:1;overflow-y:auto"><div class="dd-wrap" id="updBody"></div></div>
+</section>
+
+<section class="notif" id="annAdmin">
+  <div class="notif-top">
+    <button class="notif-close" data-back aria-label="戻る"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></button>
+    <div class="notif-title" style="flex:1">お知らせを送る</div>
+  </div>
+  <div style="flex:1;overflow-y:auto"><div class="dd-wrap">
+    <div class="nnote" style="margin:0 0 10px">送ると、みんなの「お知らせ」に届くよ（通知でお知らせをOFFにしている人には届かないよ）</div>
+    <input id="annTitle" maxlength="80" placeholder="タイトル（80文字まで）" style="width:100%;box-sizing:border-box;padding:10px;margin-bottom:8px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--text);font:inherit">
+    <textarea id="annText" maxlength="2000" rows="7" placeholder="本文（2000文字まで・空でもOK）" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--text);font:inherit"></textarea>
+    <button id="annSend" class="pill" style="margin:10px 0 18px">送る</button>
+    <div class="dd-sec"><h3>これまでに送ったお知らせ</h3><div id="annList"></div></div>
+  </div></div>
 </section>
 
 <section class="notif" id="tplApply">
@@ -4617,6 +4632,67 @@
     $('updDetail').classList.add('open');
   }
 
+  /* ==================== 管理者からのお知らせ（Supabaseの announcements） ==================== */
+  function openAnn(n) {
+    $('updBody').innerHTML =
+      '<div class="nnote" style="margin:0 0 6px">' + esc(new Date(n.at).toLocaleDateString('ja-JP')) + '</div>' +
+      '<h2 style="margin:0 0 10px;font-size:18px;color:var(--strong);line-height:1.5">' + esc(n.title) + '</h2>' +
+      '<div style="font-size:14px;color:var(--text);line-height:1.9;white-space:pre-wrap">' + esc(n.body || n.text || '') + '</div>';
+    $('updDetail').classList.add('open');
+  }
+  const Ann = {
+    isAdmin: false, busy: false,
+    done() { try { const d = JSON.parse(localStorage.getItem('mossAnnDone') || '[]'); return Array.isArray(d) ? d : []; } catch (e) { return []; } },
+    async sync() {
+      if (this.busy || !window.Cloud_ready || !Cloud.sb) return;
+      this.busy = true;
+      try {
+        const since = new Date(Date.now() - 30 * DAY).toISOString();
+        const r = await Cloud.sb.from('announcements').select('id,title,body,created_at').eq('published', true).gte('created_at', since).order('created_at', { ascending: false }).limit(10);
+        if (r.error || !r.data) return;
+        const done = this.done(); let added = 0;
+        r.data.slice().reverse().forEach((a) => {
+          if (done.includes(a.id)) return;
+          const body = a.body || '';
+          const ok = NotifStore.add('news', 'other', a.title, body.length > 60 ? body.slice(0, 60) + '…' : body, { ann: a.id, body, at: new Date(a.created_at).getTime() });
+          if (ok) { done.push(a.id); added++; }
+        });
+        if (added) { try { localStorage.setItem('mossAnnDone', JSON.stringify(done.slice(-200))); } catch (e) {} renderNotif(); }
+      } catch (e) {} finally { this.busy = false; }
+    },
+    async checkAdmin() {
+      this.isAdmin = false;
+      try {
+        if (Cloud.session) { const r = await Cloud.sb.from('app_admins').select('user_id').limit(1); this.isAdmin = !r.error && !!(r.data && r.data.length); }
+      } catch (e) {}
+      $('annRow').style.display = this.isAdmin ? '' : 'none';
+    },
+    async renderList() {
+      const box = $('annList'); box.textContent = '読み込み中…';
+      const r = await Cloud.sb.from('announcements').select('id,title,created_at').order('created_at', { ascending: false }).limit(20);
+      if (r.error) { box.textContent = '読み込めなかったよ'; return; }
+      box.innerHTML = r.data.length ? r.data.map((a) => '<div style="display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)"><div style="flex:1;min-width:0"><div style="font-size:14px;color:var(--strong)">' + esc(a.title) + '</div><div class="nnote" style="margin:0">' + esc(new Date(a.created_at).toLocaleString('ja-JP')) + '</div></div><button class="pill" data-anndel="' + a.id + '">削除</button></div>').join('') : '<div class="nnote">まだ送っていないよ</div>';
+    },
+    async send() {
+      const title = $('annTitle').value.trim(), body = $('annText').value.trim();
+      if (!title) { toast('タイトルを入れてね'); return; }
+      const r = await Cloud.sb.from('announcements').insert({ title, body }).select('id');
+      if (r.error || !r.data || r.data.length !== 1) { toast('送れなかったよ。SQLを実行したか確認してね'); return; }
+      $('annTitle').value = ''; $('annText').value = '';
+      toast('送ったよ'); await this.sync(); this.renderList();
+    }
+  };
+  window.Cloud_ready = true;
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('#annSend')) { Ann.send(); return; }
+    if (e.target.closest('[data-sub="annAdmin"]')) { Ann.renderList(); return; }
+    const d = e.target.closest('[data-anndel]');
+    if (d) askConfirm('このお知らせを削除する？', '送った相手にまだ届いていないお知らせは届かなくなるよ（すでに届いた分は残るよ）', async () => {
+      const r = await Cloud.sb.from('announcements').delete().eq('id', Number(d.dataset.anndel)).select('id');
+      toast(!r.error && r.data && r.data.length ? '削除したよ' : '削除できなかったよ'); Ann.renderList();
+    });
+  });
+
   const nState = { cat: 'react', select: false, picked: new Set() };
 
   function timeAgo(t) {
@@ -4637,7 +4713,7 @@
         (nState.select ? '<input type="checkbox" class="ncheck"' + (nState.picked.has(n.id) ? ' checked' : '') + '>' : '<span class="udot"></span>') +
         '<div class="nbody"><div class="ntitle">' + esc(n.title) + '</div>' +
         (n.text ? '<div class="ntext">' + esc(n.text) + '</div>' : '') +
-        (n.upd ? '<div class="ntext" style="color:var(--accent)">タップして詳しく見る ›</div>' : '') +
+        ((n.upd || n.ann) ? '<div class="ntext" style="color:var(--accent)">タップして詳しく見る ›</div>' : '') +
         '<div class="ntime">' + timeAgo(n.at) + '</div></div>' +
         (nState.select ? '' : '<button class="ndel" data-del="' + n.id + '" aria-label="削除">' + svg('trash') + '</button>') +
         '</div>'
@@ -4716,6 +4792,7 @@
         NotifStore.markRead(id);
         const nn = NotifStore.items.find((x) => x.id === id);
         if (nn && nn.upd) openUpdate(nn.upd);
+        else if (nn && nn.ann) openAnn(nn);
       }
       renderNotif();
     }
@@ -4784,7 +4861,7 @@
      ブラウザ内の保存(localStorage)は、そのまま「手元のコピー」として残る。 */
   const SB_URL = 'https://frwxpnieoqvarjudxzru.supabase.co';
   const SB_KEY = 'sb_publishable_ByafmZMPSOpOlgDW_4rpqg_1dfhKfFe';
-  const LS_WIPE = ['mossHistSent', 'mossUpdDone', 'mossKnown', 'mossDocsV1', 'mossTpl', 'mossNotifSet', 'mossNotifs', 'mossProf', 'mossOwner', 'mossDirty'];
+  const LS_WIPE = ['mossHistSent', 'mossUpdDone', 'mossAnnDone', 'mossKnown', 'mossDocsV1', 'mossTpl', 'mossNotifSet', 'mossNotifs', 'mossProf', 'mossOwner', 'mossDirty'];
 
   const Cloud = {
     sb: null, session: null, status: '未保存', busy: false, again: false, timer: null, known: {}, mode: 'login',
@@ -4849,6 +4926,7 @@
 
     async onSession(sess) {
       this.session = sess;
+      setTimeout(() => { Ann.checkAdmin(); Ann.sync(); }, 1500);
       this.loadKnown();
       const uid = sess.user.id;
       const owner = this.lsGet('mossOwner');
@@ -5465,7 +5543,7 @@
   }, '読み込む');
   window.mossCloudInfo = () => ({ mail: Cloud.session ? Cloud.session.user.email : '', status: Cloud.status });
   let lastVis = 0;
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - lastVis > 60000) { lastVis = Date.now(); Cloud.checkRemote().catch(() => {}); } });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - lastVis > 60000) { lastVis = Date.now(); Cloud.checkRemote().catch(() => {}); Ann.sync(); } });
   window.addEventListener('online', () => { if (Cloud.session && Cloud.lsGet('mossDirty') === '1') Cloud.pushSoon(500); });
   window.addEventListener('pagehide', () => { if (Cloud.session && Cloud.lsGet('mossDirty') === '1') Cloud.push(); });
   window.mossCloud = Cloud;
