@@ -1789,6 +1789,15 @@
         <button class="pill" data-theme="auto">端末に合わせる</button>
       </div>
     </div>
+    <div class="theme-box">
+      <div style="font-size:15px;color:var(--text)">資料の並べ方</div>
+      <div class="pills">
+        <button class="pill" data-viewpref="list">一覧</button>
+        <button class="pill" data-viewpref="card">カード</button>
+        <button class="pill" data-viewpref="auto">端末に合わせる</button>
+      </div>
+      <div style="font-size:12px;color:var(--sub);line-height:1.6;margin-top:8px">資料の画面を開いたときの並べ方だよ。資料の画面の「一覧／カード」ボタンは、そのとき見ている間だけ切り替わるよ。</div>
+    </div>
   </div>
 </section>
 
@@ -2517,6 +2526,9 @@
   });
 
   /* ==================== 資料 ==================== */
+  /* 資料の並べ方の初期値：設定の「表示」で選んだもの（一覧／カード）。「端末に合わせる」のときは画面の広さで決める */
+  const viewPref = () => { try { const v = localStorage.getItem('mossViewPref'); return v === 'list' || v === 'card' ? v : 'auto'; } catch (e) { return 'auto'; } };
+  const resolveView = () => { const v = viewPref(); return v === 'auto' ? (window.innerWidth >= 768 ? 'list' : 'card') : v; };
   const docs = {
     items: [],
     trash: [],
@@ -2525,7 +2537,7 @@
     collections: ['参考にしたい世界観', '好きなキャラクター', '後で読む作品'],
     filter: { kind: 'all', name: null },
     q: '',
-    view: window.innerWidth >= 768 ? 'list' : 'card'
+    view: resolveView()
   };
 
   function renderDocs() {
@@ -3122,8 +3134,14 @@
     return new Promise((res) => { const im = new Image(); if (u && u.indexOf('data:') !== 0) im.crossOrigin = 'anonymous'; im.onload = () => res(im); im.onerror = () => res(null); im.src = u; });
   };
 
-  async function buildExportCanvas(it, c) {
-    const W = 1080, P = 72, CW = W - P * 2, MAXH = 15000;
+  /* opt.wide：PC・タブレット向けの横広レイアウト／opt.dark：ナイト配色 */
+  async function buildExportCanvas(it, c, opt) {
+    opt = opt || {};
+    const wide = !!opt.wide;
+    const K = opt.dark
+      ? { bg: '#121a17', acc: '#7fb8a3', title: '#eef4f1', sub: '#8fa49b', body: '#dbe6e1', line: '#2f3f39', soft: '#1b2622', yomi: '#7d9289' }
+      : { bg: '#ffffff', acc: '#4F7F6F', title: '#222222', sub: '#8a9a93', body: '#333333', line: '#cfe0d8', soft: '#e3efe9', yomi: '#a3b3ac' };
+    const W = wide ? 1600 : 1080, P = wide ? 96 : 72, CW = W - P * 2, MAXH = 15000;
     const T = TYPES[it.type];
     const d = c.data;
     const mc = document.createElement('canvas').getContext('2d');
@@ -3180,18 +3198,24 @@
       return f.dh;
     };
 
-    // 表紙
+    // 表紙（横広のときは、表紙を左・タイトルを右に並べる）
+    let hx = P, hw = CW, coverBottom = 0;
+    const top0 = y;
     if (c.cover) {
       const im = await loadImg(c.cover);
-      if (im) y += imgOp(im, P, y, CW, 760) + 40;
+      if (im) {
+        if (wide) { const cwid = Math.round(CW * 0.34); const ch = imgOp(im, P, y, cwid, 640); coverBottom = y + ch + 40; hx = P + cwid + 56; hw = CW - cwid - 56; }
+        else y += imgOp(im, P, y, CW, 760) + 40;
+      }
     }
-    text(T.label, 28, '#4F7F6F', { bold: true, gap: 8 });
+    text(T.label, 28, K.acc, { bold: true, gap: 8, x: hx, w: hw });
     const yomi = yomiOf(it.type, d.vals);
-    if (yomi) text(yomi, 26, '#a3b3ac', { lh: 1.3, gap: 4 });   // 読み方：名前の上に、薄く小さく
-    text(exportTitleOf(c), 58, '#222222', { bold: true, lh: 1.4, gap: 12 });
+    if (yomi) text(yomi, 26, K.yomi, { lh: 1.3, gap: 4, x: hx, w: hw });   // 読み方：名前の上に、薄く小さく
+    text(exportTitleOf(c), wide ? 64 : 58, K.title, { bold: true, lh: 1.4, gap: 12, x: hx, w: hw });
     const meta = [(c.tags || []).map((t) => '#' + t).join(' '), it.updatedAt ? '更新 ' + fmtDate(new Date(it.updatedAt)) : ''].filter(Boolean).join('　');
-    if (meta) text(meta, 26, '#8a9a93', { gap: 20 });
-    ops.push({ k: 'r', x: P, y: y, w: CW, h: 3, color: '#cfe0d8' });
+    if (meta) text(meta, 26, K.sub, { gap: 20, x: hx, w: hw });
+    if (coverBottom > y) y = coverBottom;
+    ops.push({ k: 'r', x: P, y: y, w: CW, h: 3, color: K.line });
     y += 36;
 
     // 基本情報
@@ -3199,62 +3223,90 @@
     bOrder(T).forEach((i) => { const b = T.basic[i]; if (i === 0 || b.label === '読み方') return; const v = (d.vals[i] || '').trim(); if (v) basic.push([b.label, v]); });
     d.extras.forEach((x) => { if ((x.value || '').trim()) basic.push([x.name, x.value.trim()]); });
     if (basic.length) {
-      text('基本情報', 30, '#4F7F6F', { bold: true, gap: 14 });
-      basic.forEach((r) => { text(r[0], 24, '#8a9a93', { gap: 2 }); text(r[1], 32, '#333333', { lh: 1.7, gap: 20 }); });
+      text('基本情報', 30, K.acc, { bold: true, gap: 14 });
+      if (!wide) basic.forEach((r) => { text(r[0], 24, K.sub, { gap: 2 }); text(r[1], 32, K.body, { lh: 1.7, gap: 20 }); });
+      else {
+        // 短い項目は2列、長い項目は1行ぶん使う
+        const gapX = 56, cw2 = (CW - gapX) / 2;
+        const cell = (r, x, w) => { const lh = textAt(r[0], 24, K.sub, x, y, w, false) + 2; return lh + textAt(r[1], 32, K.body, x, y + lh, w, false, 1.7); };
+        let pend = null;
+        const flushPend = () => { if (pend) { y += cell(pend, P, cw2) + 24; pend = null; } };
+        basic.forEach((r) => {
+          const long = r[1].length > 36 || r[1].indexOf('\n') >= 0;
+          if (long) { flushPend(); y += cell(r, P, CW) + 24; }
+          else if (!pend) pend = r;
+          else { const h1 = cell(pend, P, cw2), h2 = cell(r, P + cw2 + gapX, cw2); y += Math.max(h1, h2) + 24; pend = null; }
+        });
+        flushPend();
+      }
       y += 12;
     }
 
     // 詳細設定
     const hasBlocks = d.blocks.some((b) => (b.text || b.note || (b.images || []).some((i) => i.src) || b.t === 'divider'));
-    if (hasBlocks) text('詳細設定', 30, '#4F7F6F', { bold: true, gap: 16 });
+    if (hasBlocks) text('詳細設定', 30, K.acc, { bold: true, gap: 16 });
     for (const b of d.blocks) {
-      if (b.t === 'heading' && b.text) text(b.text, 40, '#4F7F6F', { bold: true, lh: 1.5, gap: 14 });
-      else if (b.t === 'text' && b.text) text(b.text, 32, '#333333', { lh: 1.8, gap: 24 });
-      else if (b.t === 'divider') { ops.push({ k: 'r', x: P, y: y + 10, w: CW, h: 2, color: '#cfe0d8' }); y += 40; }
+      if (b.t === 'heading' && b.text) text(b.text, 40, K.acc, { bold: true, lh: 1.5, gap: 14 });
+      else if (b.t === 'text' && b.text) text(b.text, 32, K.body, { lh: 1.8, gap: 24 });
+      else if (b.t === 'divider') { ops.push({ k: 'r', x: P, y: y + 10, w: CW, h: 2, color: K.line }); y += 40; }
       else if (b.t === 'quote' && (b.text || b.note)) {
         const m = meas(b.text || '', 30, CW - 60, false, 1.7);
         const mn = b.note ? meas('— ' + b.note, 24, CW - 60, false, 1.5) : { total: 0 };
         const h = m.total + mn.total + 40;
-        ops.push({ k: 'r', x: P, y: y, w: CW, h: h, color: '#e3efe9' });
-        ops.push({ k: 'r', x: P, y: y, w: 8, h: h, color: '#4F7F6F' });
-        textAt(b.text || '', 30, '#333333', P + 40, y + 20, CW - 60, false, 1.7);
-        if (b.note) textAt('— ' + b.note, 24, '#8a9a93', P + 40, y + 20 + m.total, CW - 60, false, 1.5);
+        ops.push({ k: 'r', x: P, y: y, w: CW, h: h, color: K.soft });
+        ops.push({ k: 'r', x: P, y: y, w: 8, h: h, color: K.acc });
+        textAt(b.text || '', 30, K.body, P + 40, y + 20, CW - 60, false, 1.7);
+        if (b.note) textAt('— ' + b.note, 24, K.sub, P + 40, y + 20 + m.total, CW - 60, false, 1.5);
         y += h + 28;
       } else if (b.t === 'image' || b.t === 'imgtext') {
         const srcs = (b.images || []).filter((i) => i.src);
         const loaded = [];
         for (const i of srcs) { const im = await loadImg(i.src); if (im) loaded.push({ im: im, cap: i.caption || '' }); }
-        if (loaded.length === 1 || b.t === 'imgtext') {
-          loaded.slice(0, 1).forEach((l) => {
-            y += imgOp(l.im, P, y, CW, 760) + 10;
-            if (l.cap) text(l.cap, 24, '#8a9a93', { gap: 6, w: CW });
-            y += 12;
-          });
-        } else if (loaded.length > 1) {
-          const gap = 24, cw = (CW - gap) / 2;
-          for (let k = 0; k < loaded.length; k += 2) {
-            let rowH = 0;
-            [loaded[k], loaded[k + 1]].filter(Boolean).forEach((l, j) => {
-              const x = P + j * (cw + gap);
-              const ih = imgOp(l.im, x, y, cw, 560);
-              const ch = l.cap ? textAt(l.cap, 22, '#8a9a93', x, y + ih + 8, cw, false, 1.5) + 8 : 0;
-              rowH = Math.max(rowH, ih + ch);
+        if (wide && b.t === 'imgtext' && loaded.length) {
+          // 画像と文章を横に並べる（画面の表示と同じ：画像は40%、左右は設定どおり）
+          const l = loaded[0], gapX = 48, iw = Math.round(CW * 0.4), tw = CW - iw - gapX;
+          const right = b.side === 'right';
+          const ix = right ? P + tw + gapX : P, tx = right ? P : P + iw + gapX;
+          const ih = imgOp(l.im, ix, y, iw, 900);
+          const cap = l.cap ? textAt(l.cap, 22, K.sub, ix, y + ih + 8, iw, false, 1.5) + 8 : 0;
+          const th = b.text ? textAt(b.text, 32, K.body, tx, y, tw, false, 1.8) : 0;
+          y += Math.max(ih + cap, th) + 32;
+        } else {
+          if (loaded.length === 1 || b.t === 'imgtext') {
+            loaded.slice(0, 1).forEach((l) => {
+              const iw = wide ? Math.round(CW * 0.6) : CW;
+              const ih = fit(l.im, iw, 760).dh;
+              ops.push({ k: 'i', im: l.im, x: P, y: y, w: fit(l.im, iw, 760).dw, h: ih });
+              y += ih + 10;
+              if (l.cap) text(l.cap, 24, K.sub, { gap: 6, w: CW });
+              y += 12;
             });
-            y += rowH + 24;
+          } else if (loaded.length > 1) {
+            const gap = 24, n = wide ? Math.min(3, loaded.length) : 2, cw = (CW - gap * (n - 1)) / n;
+            for (let k = 0; k < loaded.length; k += n) {
+              let rowH = 0;
+              loaded.slice(k, k + n).forEach((l, j) => {
+                const x = P + j * (cw + gap);
+                const ih = imgOp(l.im, x, y, cw, 560);
+                const ch = l.cap ? textAt(l.cap, 22, K.sub, x, y + ih + 8, cw, false, 1.5) + 8 : 0;
+                rowH = Math.max(rowH, ih + ch);
+              });
+              y += rowH + 24;
+            }
           }
+          if (b.t === 'imgtext' && b.text) text(b.text, 32, K.body, { lh: 1.8, gap: 24 });
+          else y += 12;
         }
-        if (b.t === 'imgtext' && b.text) text(b.text, 32, '#333333', { lh: 1.8, gap: 24 });
-        else y += 12;
       }
     }
     y += 16;
-    text('moss dim', 26, '#8a9a93', { bold: true });
+    text('moss dim', 26, K.sub, { bold: true });
 
     const H = Math.min(Math.ceil(y + P), MAXH);
     const cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
     const ctx = cv.getContext('2d');
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = K.bg;
     ctx.fillRect(0, 0, W, H);
     ctx.textBaseline = 'top';
     ops.forEach((o) => {
@@ -3267,7 +3319,7 @@
           const by = o.y + row.y + (row.hasR ? m.pad : 0) + (m.h - m.size) / 2;
           row.items.forEach((u) => {
             ctx.font = m.font; ctx.fillStyle = o.color; ctx.fillText(u.b, o.x + u.x + (u.w - u.bw) / 2, by);
-            if (u.r) { ctx.font = m.rfont; ctx.fillStyle = '#8a9a93'; ctx.fillText(u.r, o.x + u.x + (u.w - u.rw) / 2, o.y + row.y + 2); }
+            if (u.r) { ctx.font = m.rfont; ctx.fillStyle = K.sub; ctx.fillText(u.r, o.x + u.x + (u.w - u.rw) / 2, o.y + row.y + 2); }
           });
         });
       } else {
@@ -3284,16 +3336,35 @@
     const title = exportTitleOf(s.c);
     askChoice('書き出して共有', '共有したい形を選んでね。🔒非公開設定メモは含まれないよ。' + (D.mode === 'edit' && D.dirty ? '（保存前の編集中の内容で作るよ）' : ''), [
       { label: '文章で出力', primary: true, fn: () => shareText(title, buildExportText(s.it, s.c)) },
-      { label: '画像で出力', fn: () => exportImage(s) },
+      { label: '画像で出力', fn: () => pickImageOpt(s) },
       { label: 'やめる' }
     ]);
   }
 
-  async function exportImage(s) {
+  /* 画像出力のレイアウトと配色を選ぶ（前回の選択を覚えておく） */
+  function pickImageOpt(s) {
+    let last = {}; try { last = JSON.parse(localStorage.getItem('mossExpOpt') || '{}'); } catch (e) { /* ok */ }
+    askChoice('画像のレイアウト', 'どの画面向けの画像にする？', [
+      { label: 'スマホ向け（縦長）', primary: !last.wide, fn: () => pickImageTheme(s, false) },
+      { label: 'PC・タブレット向け（横広）', primary: !!last.wide, fn: () => pickImageTheme(s, true) },
+      { label: 'やめる' }
+    ]);
+  }
+  function pickImageTheme(s, wide) {
+    let last = {}; try { last = JSON.parse(localStorage.getItem('mossExpOpt') || '{}'); } catch (e) { /* ok */ }
+    const go = (dark) => { try { localStorage.setItem('mossExpOpt', JSON.stringify({ wide: wide, dark: dark })); } catch (e) { /* ok */ } exportImage(s, { wide: wide, dark: dark }); };
+    askChoice('画像の配色', 'ライトとナイト、どっちにする？', [
+      { label: 'ライト', primary: !last.dark, fn: () => go(false) },
+      { label: 'ナイト', primary: !!last.dark, fn: () => go(true) },
+      { label: 'やめる' }
+    ]);
+  }
+
+  async function exportImage(s, opt) {
     const title = exportTitleOf(s.c);
     toast('画像を作っているよ…');
     let res;
-    try { res = await buildExportCanvas(s.it, s.c); } catch (e) { toast('画像を作れなかったよ'); return; }
+    try { res = await buildExportCanvas(s.it, s.c, opt); } catch (e) { console.error('export image failed', e); toast('画像を作れなかったよ'); return; }
     const blob = await new Promise((r) => res.canvas.toBlob(r, 'image/png'));
     if (!blob) { toast('画像を作れなかったよ'); return; }
     askChoice('画像ができたよ', res.truncated ? '内容が長いため、途中までの画像になったよ。' : '共有するか、画像として保存できるよ。', [
@@ -4693,6 +4764,14 @@
     try { localStorage.setItem('mossTheme', t); } catch (e) {}
   }
   document.querySelectorAll('.pill[data-theme]').forEach((b) => b.addEventListener('click', () => { applyTheme(b.dataset.theme); cloudDirty(); }));
+  /* 資料の並べ方（この端末の設定。端末ごとに画面の広さが違うので、アカウントには保存しない） */
+  const markViewPref = () => document.querySelectorAll('.pill[data-viewpref]').forEach((b) => b.classList.toggle('active', b.dataset.viewpref === viewPref()));
+  document.querySelectorAll('.pill[data-viewpref]').forEach((b) => b.addEventListener('click', () => {
+    try { localStorage.setItem('mossViewPref', b.dataset.viewpref); } catch (e) { /* ok */ }
+    docs.view = resolveView(); markViewPref(); renderDocs();
+    toast(b.dataset.viewpref === 'auto' ? '端末に合わせて並べるよ' : '資料を' + (b.dataset.viewpref === 'list' ? '一覧' : 'カード') + 'で並べるよ');
+  }));
+  markViewPref();
   if (darkQuery) darkQuery.addEventListener('change', () => { if (themeSetting === 'auto') applyTheme('auto'); });
   let savedTheme = 'auto';
   try { savedTheme = localStorage.getItem('mossTheme') || 'auto'; } catch (e) {}
