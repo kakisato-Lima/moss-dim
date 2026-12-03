@@ -2565,7 +2565,8 @@
     history: {},
     folders: ['キャラクター資料', 'アイデア保管庫', '未整理'],
     collections: ['参考にしたい世界観', '好きなキャラクター', '後で読む作品'],
-    filter: { kind: 'root', name: null },
+    filter: { kind: 'top', name: null },
+    back: 'top',
     sel: { on: false, ids: new Set(), pick: null, visible: [] },
     q: '',
     view: resolveView()
@@ -2575,9 +2576,10 @@
     const f = docs.filter;
     const on = (kind, name) => f.kind === kind && (name === undefined || f.name === name);
 
-    const inFolderView = f.kind === 'root' || f.kind === 'folder' || f.kind === 'nofolder';
+    const inFolderView = f.kind === 'root' || f.kind === 'folder' || f.kind === 'nofolder' || f.kind === 'top';
     let s = '<div class="pills" style="margin-top:12px">' +
-      '<button class="pill' + (inFolderView ? ' active' : '') + '" data-f="root">フォルダ</button>' +
+      '<button class="pill' + (on('top') ? ' active' : '') + '" data-f="top">トップ</button>' +
+      '<button class="pill' + (inFolderView && !on('top') ? ' active' : '') + '" data-f="root">フォルダ</button>' +
       '<button class="pill' + (on('all') ? ' active' : '') + '" data-f="all">すべて</button>' +
       '<button class="pill' + (on('fav') ? ' active' : '') + '" data-f="fav">★ お気に入り</button></div>';
 
@@ -2592,7 +2594,8 @@
     const sel = docs.sel;
     const selecting = sel.on || !!sel.pick;
     let path = '資料 › ';
-    if (f.kind === 'root') path += 'フォルダ';
+    if (f.kind === 'top') path += 'トップ';
+    else if (f.kind === 'root') path += 'フォルダ';
     else if (f.kind === 'all') path += 'すべて';
     else if (f.kind === 'fav') path += 'お気に入り';
     else if (f.kind === 'folder') path += 'フォルダ › ' + f.name;
@@ -2605,13 +2608,14 @@
     let tools = '';
     if (selecting) tools = btn('all', 'すべて選択') + btn('none', '選択解除') + btn('done', sel.pick ? 'キャンセル' : '完了');
     else if (f.kind === 'root') tools = '<button class="small-btn" data-f="addfolder">＋ フォルダ</button>';
+    else if (f.kind === 'top') tools = '<button class="small-btn" data-f="addfolder">＋ フォルダ</button>' + btn('start', '選択');
     else {
       if (f.kind === 'folder' && f.name !== '未整理') tools += '<button class="small-btn" data-f="rename">名前を変更</button><button class="small-btn" data-f="delete">削除</button>';
       if (f.kind === 'collection') tools += '<button class="small-btn" data-f="rename">名前を変更</button><button class="small-btn" data-f="delete">削除</button>';
       if (f.kind === 'folder') tools += btn('pick', '＋ 資料を追加');
       tools += btn('start', '選択');
     }
-    if (f.kind === 'folder' || f.kind === 'nofolder') tools = (selecting ? '' : '<button class="small-btn" data-f="root">‹ フォルダ一覧</button>') + tools;
+    if (f.kind === 'folder' || f.kind === 'nofolder') tools = (selecting ? '' : '<button class="small-btn" data-f="' + (docs.back === 'root' ? 'root' : 'top') + '">‹ ' + (docs.back === 'root' ? 'フォルダ一覧' : 'トップ') + '</button>') + tools;
     $('crumbTools').innerHTML = tools;
 
     document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === docs.view));
@@ -2622,6 +2626,8 @@
     const bar = $('bulkBar');
 
     /* フォルダ一覧（iPhoneの「ファイル」アプリのように、まずフォルダが並ぶ） */
+    const loose = (it) => !it.folders.length || it.folders.every((n) => n === '未整理');
+    const topMode = f.kind === 'top' && !q && !sel.pick;
     if (f.kind === 'root' && !q && !sel.pick) {
       const cnt = (n) => docs.items.filter((it) => it.folders.includes(n)).length;
       const none = docs.items.filter((it) => !it.folders.length).length;
@@ -2633,6 +2639,7 @@
 
     const list = docs.items.filter((it) => {
       if (sel.pick) { if (it.folders.includes(sel.pick)) return false; }
+      else if (topMode) { if (!loose(it)) return false; }
       else {
         if (f.kind === 'fav' && !it.fav) return false;
         if (f.kind === 'folder' && !it.folders.includes(f.name)) return false;
@@ -2663,6 +2670,8 @@
       bar.className = 'bulkbar show'; bar.innerHTML = h; page.classList.add('has-bulk');
     } else { bar.className = 'bulkbar'; bar.innerHTML = ''; page.classList.remove('has-bulk'); }
 
+    const tilesTop = topMode && !selecting ? docs.folders.filter((n) => n !== '未整理').map((n) => '<div class="item ftile" data-f="folder" data-name="' + esc(n) + '"><div class="ficon">' + svg('folder') + '</div><div class="item-body"><div class="item-title">' + esc(n) + '</div><div class="item-meta">' + docs.items.filter((it) => it.folders.includes(n)).length + '件</div></div></div>').join('') : '';
+    if (!list.length && tilesTop) { $('docItems').innerHTML = tilesTop; return; }
     if (!list.length) {
       $('docItems').innerHTML = sel.pick ? emptyBox('追加できる資料がありません', 'ほかの資料は、すでにこのフォルダに入っているよ。')
         : docs.items.length
@@ -2671,7 +2680,7 @@
       return;
     }
 
-    $('docItems').innerHTML = list.map((it) =>
+    $('docItems').innerHTML = tilesTop + list.map((it) =>
       '<div class="item' + (selecting && sel.ids.has(it.id) ? ' sel-on' : '') + '" data-id="' + it.id + '">' +
       (selecting ? '<span class="selck' + (sel.ids.has(it.id) ? ' on' : '') + '">✓</span>' : '') +
       '<div class="thumb" style="' + (it.cover ? 'background-image:url(\'' + it.cover + '\');background-size:cover;background-position:center' : grad(it.id)) + '"></div>' +
@@ -2709,7 +2718,8 @@
       const kind = fb.dataset.f;
       const f = docs.filter;
       if (kind !== 'addfolder' && kind !== 'addcollection' && kind !== 'trash' && kind !== 'rename' && kind !== 'delete') docs.sel = { on: false, ids: new Set(), pick: null, visible: [] };
-      if (kind === 'all' || kind === 'fav' || kind === 'root' || kind === 'nofolder') {
+      if (kind === 'folder' && (f.kind === 'top' || f.kind === 'root')) docs.back = f.kind;
+      if (kind === 'all' || kind === 'fav' || kind === 'root' || kind === 'nofolder' || kind === 'top') {
         docs.filter = { kind: kind, name: null };
       } else if (kind === 'trash') {
         openTrash();
@@ -2747,7 +2757,7 @@
         askConfirm(label + 'を削除する？', label + '「' + old + '」を削除するよ。中の資料は消えないよ。', () => {
           if (isF) { docs.folders = docs.folders.filter((n) => n !== old); allDocs().forEach((it) => { it.folders = it.folders.filter((n) => n !== old); }); }
           else { docs.collections = docs.collections.filter((n) => n !== old); allDocs().forEach((it) => { it.collections = it.collections.filter((n) => n !== old); }); }
-          docs.filter = { kind: isF ? 'root' : 'all', name: null };
+          docs.filter = { kind: isF ? 'top' : 'all', name: null };
           renderDocs(); persistQuiet(); toast(label + 'を削除したよ');
         });
         return;
