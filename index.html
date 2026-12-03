@@ -984,6 +984,20 @@
       padding: 0 4px;
     }
 
+    /* フォルダ表示・選択モード */
+    .ftile .ficon { display:flex; align-items:center; justify-content:center; background:var(--soft); color:var(--accent); }
+    .ftile .ficon svg { width:34px; height:34px; }
+    .view-card .ftile .ficon { aspect-ratio: 4 / 3; }
+    .view-list .ftile .ficon { width:40px; height:40px; border-radius:8px; flex:0 0 auto; }
+    .view-list .ftile .ficon svg { width:22px; height:22px; }
+    .selck { flex:0 0 auto; width:24px; height:24px; border-radius:50%; border:2px solid var(--line2); background:var(--card); display:flex; align-items:center; justify-content:center; color:transparent; font-size:14px; font-weight:700; }
+    .selck.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+    .view-card .selck { position:absolute; top:8px; left:8px; z-index:1; }
+    .item.sel-on { outline:2px solid var(--accent); }
+    .bulkbar { position:fixed; left:0; right:0; bottom:calc(66px + env(safe-area-inset-bottom)); z-index:10; display:none; gap:8px; align-items:center; justify-content:center; flex-wrap:wrap; padding:10px 12px; background:var(--card); border-top:1px solid var(--line); box-shadow:0 -4px 14px rgba(0,0,0,.08); }
+    .bulkbar.show { display:flex; }
+    .bulkbar .cnt { font-size:13px; color:var(--text2); width:100%; text-align:center; }
+    .page.has-bulk { padding-bottom:150px; }
     .fav.on {
       color: #e0a82e;
     }
@@ -1661,6 +1675,7 @@
       </div>
 
       <div class="items view-card" id="docItems"></div>
+      <div class="bulkbar" id="bulkBar"></div>
     </div>
   </div>
 
@@ -2550,7 +2565,8 @@
     history: {},
     folders: ['キャラクター資料', 'アイデア保管庫', '未整理'],
     collections: ['参考にしたい世界観', '好きなキャラクター', '後で読む作品'],
-    filter: { kind: 'all', name: null },
+    filter: { kind: 'root', name: null },
+    sel: { on: false, ids: new Set(), pick: null, visible: [] },
     q: '',
     view: resolveView()
   };
@@ -2559,13 +2575,11 @@
     const f = docs.filter;
     const on = (kind, name) => f.kind === kind && (name === undefined || f.name === name);
 
+    const inFolderView = f.kind === 'root' || f.kind === 'folder' || f.kind === 'nofolder';
     let s = '<div class="pills" style="margin-top:12px">' +
+      '<button class="pill' + (inFolderView ? ' active' : '') + '" data-f="root">フォルダ</button>' +
       '<button class="pill' + (on('all') ? ' active' : '') + '" data-f="all">すべて</button>' +
       '<button class="pill' + (on('fav') ? ' active' : '') + '" data-f="fav">★ お気に入り</button></div>';
-
-    s += '<div class="group-label">フォルダ</div><div class="pills">' +
-      docs.folders.map((n) => '<button class="pill' + (on('folder', n) ? ' active' : '') + '" data-f="folder" data-name="' + esc(n) + '">' + esc(n) + '</button>').join('') +
-      '<button class="pill" data-f="addfolder">＋ フォルダ</button></div>';
 
     s += '<div class="group-label">コレクション</div><div class="pills">' +
       docs.collections.map((n) => '<button class="pill' + (on('collection', n) ? ' active' : '') + '" data-f="collection" data-name="' + esc(n) + '">' + esc(n) + '</button>').join('') +
@@ -2575,41 +2589,91 @@
 
     $('docShortcuts').innerHTML = s;
 
+    const sel = docs.sel;
+    const selecting = sel.on || !!sel.pick;
     let path = '資料 › ';
-    if (f.kind === 'all') path += 'すべて';
+    if (f.kind === 'root') path += 'フォルダ';
+    else if (f.kind === 'all') path += 'すべて';
     else if (f.kind === 'fav') path += 'お気に入り';
     else if (f.kind === 'folder') path += 'フォルダ › ' + f.name;
+    else if (f.kind === 'nofolder') path += 'フォルダ › フォルダなし';
     else path += 'コレクション › ' + f.name;
+    if (sel.pick) path = '「' + sel.pick + '」に追加する資料を選んでね';
     $('crumbPath').textContent = path;
 
-    $('crumbTools').innerHTML = ((f.kind === 'folder' && f.name !== '未整理') || f.kind === 'collection')
-      ? '<button class="small-btn" data-f="rename">名前を変更</button><button class="small-btn" data-f="delete">削除</button>'
-      : '';
+    const btn = (b, label, cls) => '<button class="small-btn' + (cls ? ' ' + cls : '') + '" data-b="' + b + '">' + label + '</button>';
+    let tools = '';
+    if (selecting) tools = btn('all', 'すべて選択') + btn('none', '選択解除') + btn('done', sel.pick ? 'キャンセル' : '完了');
+    else if (f.kind === 'root') tools = '<button class="small-btn" data-f="addfolder">＋ フォルダ</button>';
+    else {
+      if (f.kind === 'folder' && f.name !== '未整理') tools += '<button class="small-btn" data-f="rename">名前を変更</button><button class="small-btn" data-f="delete">削除</button>';
+      if (f.kind === 'collection') tools += '<button class="small-btn" data-f="rename">名前を変更</button><button class="small-btn" data-f="delete">削除</button>';
+      if (f.kind === 'folder') tools += btn('pick', '＋ 資料を追加');
+      tools += btn('start', '選択');
+    }
+    if (f.kind === 'folder' || f.kind === 'nofolder') tools = (selecting ? '' : '<button class="small-btn" data-f="root">‹ フォルダ一覧</button>') + tools;
+    $('crumbTools').innerHTML = tools;
 
     document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === docs.view));
     $('docItems').className = 'items view-' + docs.view;
 
     const q = docs.q.trim().toLowerCase();
+    $('docItems').className = 'items view-' + docs.view;
+    const bar = $('bulkBar');
+
+    /* フォルダ一覧（iPhoneの「ファイル」アプリのように、まずフォルダが並ぶ） */
+    if (f.kind === 'root' && !q && !sel.pick) {
+      const cnt = (n) => docs.items.filter((it) => it.folders.includes(n)).length;
+      const none = docs.items.filter((it) => !it.folders.length).length;
+      const tile = (attrs, name, n) => '<div class="item ftile" ' + attrs + '><div class="ficon">' + svg('folder') + '</div><div class="item-body"><div class="item-title">' + esc(name) + '</div><div class="item-meta">' + n + '件</div></div></div>';
+      $('docItems').innerHTML = docs.folders.map((n) => tile('data-f="folder" data-name="' + esc(n) + '"', n, cnt(n))).join('') + (none ? tile('data-f="nofolder"', 'フォルダなし', none) : '');
+      bar.className = 'bulkbar'; bar.innerHTML = ''; document.querySelector('#screen-docs .page').classList.remove('has-bulk');
+      return;
+    }
+
     const list = docs.items.filter((it) => {
-      if (f.kind === 'fav' && !it.fav) return false;
-      if (f.kind === 'folder' && !it.folders.includes(f.name)) return false;
-      if (f.kind === 'collection' && !it.collections.includes(f.name)) return false;
+      if (sel.pick) { if (it.folders.includes(sel.pick)) return false; }
+      else {
+        if (f.kind === 'fav' && !it.fav) return false;
+        if (f.kind === 'folder' && !it.folders.includes(f.name)) return false;
+        if (f.kind === 'nofolder' && it.folders.length) return false;
+        if (f.kind === 'collection' && !it.collections.includes(f.name)) return false;
+      }
       if (q) {
         const hay = [it.title, TYPES[it.type].label].concat(it.tags, it.folders, it.collections).join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
+    sel.visible = list.map((it) => it.id);
+    [...sel.ids].forEach((id) => { if (!docs.items.some((x) => x.id === id)) sel.ids.delete(id); });
+
+    /* 選択モードの下のバー */
+    const n = [...sel.ids].filter((id) => sel.visible.includes(id)).length;
+    const page = document.querySelector('#screen-docs .page');
+    if (selecting) {
+      const dis = n ? '' : ' disabled';
+      let h = '<div class="cnt">' + (n ? n + '件を選択中' : '資料をタップして選んでね') + '</div>';
+      if (sel.pick) h += '<button class="btn primary" data-b="addgo"' + dis + '>' + (n ? n + '件を' : '') + 'このフォルダに追加</button>';
+      else {
+        h += '<button class="small-btn" data-b="tofolder"' + dis + '>フォルダへ追加</button>';
+        if (f.kind === 'folder') h += '<button class="small-btn" data-b="unfile"' + dis + '>フォルダから外す</button>';
+        h += '<button class="small-btn danger" data-b="trash"' + dis + '>削除</button>';
+      }
+      bar.className = 'bulkbar show'; bar.innerHTML = h; page.classList.add('has-bulk');
+    } else { bar.className = 'bulkbar'; bar.innerHTML = ''; page.classList.remove('has-bulk'); }
 
     if (!list.length) {
-      $('docItems').innerHTML = docs.items.length
-        ? emptyBox('条件に合う資料がありません', '検索やフォルダを変えてみてね。')
+      $('docItems').innerHTML = sel.pick ? emptyBox('追加できる資料がありません', 'ほかの資料は、すでにこのフォルダに入っているよ。')
+        : docs.items.length
+        ? emptyBox(f.kind === 'folder' ? 'このフォルダはまだ空です' : '条件に合う資料がありません', f.kind === 'folder' ? '「＋ 資料を追加」でまとめて入れられるよ。' : '検索やフォルダを変えてみてね。')
         : emptyBox('まだ資料がありません', '世界観やキャラクター、作品を作成すると、ここに保存されます。', '制作画面へ', 'create');
       return;
     }
 
     $('docItems').innerHTML = list.map((it) =>
-      '<div class="item" data-id="' + it.id + '">' +
+      '<div class="item' + (selecting && sel.ids.has(it.id) ? ' sel-on' : '') + '" data-id="' + it.id + '">' +
+      (selecting ? '<span class="selck' + (sel.ids.has(it.id) ? ' on' : '') + '">✓</span>' : '') +
       '<div class="thumb" style="' + (it.cover ? 'background-image:url(\'' + it.cover + '\');background-size:cover;background-position:center' : grad(it.id)) + '"></div>' +
       '<div class="item-body">' +
       yomiHTML(it.type, (it.data || {}).vals) + '<div class="item-title">' + esc(it.title) + '</div>' +
@@ -2617,10 +2681,10 @@
       '<div class="item-meta">' + svg('folder', 'mini') + ' ' + (it.folders.length ? esc(it.folders.join('、')) : 'フォルダなし') + '</div>' +
       (it.tags.length ? '<div class="item-tags">' + it.tags.map((t) => '<span class="tag">' + esc(t) + '</span>').join('') + '</div>' : '') +
       '</div>' +
-      '<div class="item-actions">' +
+      (selecting ? '' : '<div class="item-actions">' +
       '<button class="tool fav' + (it.fav ? ' on' : '') + '" data-act="fav" title="お気に入り">' + svg('star') + '</button>' +
       '<button class="tool" data-act="folder" title="フォルダ・コレクション">' + svg('folder') + '</button>' +
-      '</div></div>'
+      '</div>') + '</div>'
     ).join('');
   }
 
@@ -2637,11 +2701,15 @@
       return;
     }
 
+    const bb = e.target.closest('[data-b]');
+    if (bb) { bulkAction(bb.dataset.b); return; }
+
     const fb = e.target.closest('[data-f]');
     if (fb) {
       const kind = fb.dataset.f;
       const f = docs.filter;
-      if (kind === 'all' || kind === 'fav') {
+      if (kind !== 'addfolder' && kind !== 'addcollection' && kind !== 'trash' && kind !== 'rename' && kind !== 'delete') docs.sel = { on: false, ids: new Set(), pick: null, visible: [] };
+      if (kind === 'all' || kind === 'fav' || kind === 'root' || kind === 'nofolder') {
         docs.filter = { kind: kind, name: null };
       } else if (kind === 'trash') {
         openTrash();
@@ -2679,7 +2747,7 @@
         askConfirm(label + 'を削除する？', label + '「' + old + '」を削除するよ。中の資料は消えないよ。', () => {
           if (isF) { docs.folders = docs.folders.filter((n) => n !== old); allDocs().forEach((it) => { it.folders = it.folders.filter((n) => n !== old); }); }
           else { docs.collections = docs.collections.filter((n) => n !== old); allDocs().forEach((it) => { it.collections = it.collections.filter((n) => n !== old); }); }
-          docs.filter = { kind: 'all', name: null };
+          docs.filter = { kind: isF ? 'root' : 'all', name: null };
           renderDocs(); persistQuiet(); toast(label + 'を削除したよ');
         });
         return;
@@ -2694,7 +2762,10 @@
     const id = Number(itemEl.dataset.id);
     const it = docs.items.find((x) => x.id === id);
     const actBtn = e.target.closest('[data-act]');
-    if (actBtn && actBtn.dataset.act === 'fav') {
+    if (docs.sel.on || docs.sel.pick) {
+      if (docs.sel.ids.has(id)) docs.sel.ids.delete(id); else docs.sel.ids.add(id);
+      renderDocs();
+    } else if (actBtn && actBtn.dataset.act === 'fav') {
       it.fav = !it.fav;
       if (!it.fav) it.collections = [];
       renderDocs();
@@ -2703,6 +2774,58 @@
       openSheet(it);
     } else {
       openDoc(it.id);
+    }
+  });
+
+  /* ---------- 選択モード・まとめて操作 ---------- */
+  const selIds = () => [...docs.sel.ids].filter((id) => docs.sel.visible.includes(id));
+  const resetSel = () => { docs.sel = { on: false, ids: new Set(), pick: null, visible: [] }; };
+  function bulkAction(act) {
+    const sel = docs.sel, f = docs.filter;
+    if (act === 'start') { sel.on = true; sel.ids = new Set(); renderDocs(); return; }
+    if (act === 'pick') { sel.pick = f.name; sel.on = false; sel.ids = new Set(); renderDocs(); return; }
+    if (act === 'done') { resetSel(); renderDocs(); return; }
+    if (act === 'all') { sel.ids = new Set(sel.visible); renderDocs(); return; }
+    if (act === 'none') { sel.ids = new Set(); renderDocs(); return; }
+    const ids = selIds();
+    if (!ids.length) return;
+    if (act === 'addgo') {
+      const to = sel.pick; let n = 0;
+      ids.forEach((id) => { const it = docs.items.find((x) => x.id === id); if (it && !it.folders.includes(to)) { it.folders = it.folders.concat(to); n++; } });
+      resetSel(); renderDocs(); persistQuiet(); toast(n + '件を「' + to + '」に追加したよ');
+    } else if (act === 'unfile') {
+      const from = f.name;
+      askConfirm(ids.length + '件をフォルダから外す？', '「' + from + '」から外すだけで、資料は消えないよ。', () => {
+        ids.forEach((id) => { const it = docs.items.find((x) => x.id === id); if (it) it.folders = it.folders.filter((x) => x !== from); });
+        resetSel(); renderDocs(); persistQuiet(); toast(ids.length + '件をフォルダから外したよ');
+      }, '外す');
+    } else if (act === 'trash') {
+      askConfirm(ids.length + '件をゴミ箱に入れる？', 'まとめてゴミ箱に移すよ。ゴミ箱から元に戻せるよ。', () => {
+        let n = 0;
+        try { ids.forEach((id) => { DocStore.trashDoc(id); n++; }); } catch (e) { toast('このブラウザに保存できなかったよ（容量がいっぱいかも）'); }
+        resetSel(); renderDocs(); toast(n + '件をゴミ箱に入れたよ');
+      }, 'ゴミ箱へ');
+    } else if (act === 'tofolder') {
+      let h = '<h3>フォルダへ追加</h3><div class="nnote" style="margin:0 0 8px">選んだ' + ids.length + '件を入れるフォルダを選んでね</div>';
+      docs.folders.forEach((n) => { h += '<button class="btn" data-bulkf="' + esc(n) + '" style="width:100%;margin-top:8px">' + esc(n) + '</button>'; });
+      h += '<div class="sadd"><input type="text" id="bNewFolder" maxlength="30" placeholder="新しいフォルダ名"><button type="button" class="small-btn" data-bulknew="1">＋ 作って追加</button></div>';
+      h += '<button class="btn" id="sheetDone" style="width:100%;margin-top:14px">キャンセル</button>';
+      sheetItem = null; $('sheet').innerHTML = h; $('sheetBg').classList.add('open');
+    }
+  }
+  function bulkToFolder(name) {
+    const ids = selIds(); let n = 0;
+    ids.forEach((id) => { const it = docs.items.find((x) => x.id === id); if (it && !it.folders.includes(name)) { it.folders = it.folders.concat(name); n++; } });
+    $('sheetBg').classList.remove('open'); resetSel(); renderDocs(); persistQuiet(); toast(n + '件を「' + name + '」に追加したよ');
+  }
+  $('sheet').addEventListener('click', (e) => {
+    const bf = e.target.closest('[data-bulkf]');
+    if (bf) { bulkToFolder(bf.dataset.bulkf); return; }
+    if (e.target.closest('[data-bulknew]')) {
+      const name = $('bNewFolder').value.trim();
+      if (!name) { toast('フォルダの名前を入力してね'); return; }
+      if (docs.folders.includes(name)) { toast('同じ名前のフォルダがあるよ'); return; }
+      docs.folders.push(name); bulkToFolder(name);
     }
   });
 
